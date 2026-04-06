@@ -28,8 +28,18 @@ dependencies:
   equatable: ^2.0.5
   uuid: ^4.3.3
 
+  # Signature
+  hand_signature: ^3.1.0+2
+
   # Storage
   shared_preferences: ^2.2.3
+
+  # Backend
+  supabase_flutter: ^2.8.4
+
+  # Maps
+  flutter_map: ^6.1.0
+  latlong2: ^0.9.1
 
 dev_dependencies:
   flutter_test:
@@ -51,13 +61,3 @@ flutter:
     - assets/images/
     - assets/icons/
 
-  fonts:
-    - family: Inter
-      fonts:
-        - asset: assets/fonts/Inter-Regular.ttf
-        - asset: assets/fonts/Inter-Medium.ttf
-          weight: 500
-        - asset: assets/fonts/Inter-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/Inter-Bold.ttf
-          weight: 700
