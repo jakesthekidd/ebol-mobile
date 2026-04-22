@@ -16,6 +16,10 @@ const _kGrey = Color(0xFF666666);
 const _kNavHighlightFill = Color(0x40B8E6F9);
 const _kNavHighlightBorder = Color(0xFF95D9F7);
 
+/// Main dashboard blue bar — Figma `EBOL-Mobile` frame `22:334` → `Company-logo` (`22:350`).
+/// Asset exported from Figma (TRANSFLO® wordmark); not the eBOL module mark (`ebol_logo.svg`).
+const _kDashboardHeaderLogoAsset = 'assets/images/transflo_header_logo.svg';
+
 // ─── Menu item data ───────────────────────────────────────────────────────────
 
 class _MenuItemData {
@@ -27,11 +31,11 @@ class _MenuItemData {
 
 const _kMenuItems = <_MenuItemData>[
   _MenuItemData(icon: Icons.description_outlined, label: 'eBOL', route: AppRoutes.ebolHome),
-  _MenuItemData(icon: Icons.document_scanner_outlined, label: 'Scan'),
-  _MenuItemData(icon: Icons.local_shipping_outlined, label: 'Scan'),
-  _MenuItemData(icon: Icons.directions_outlined, label: 'Scan'),
+  _MenuItemData(icon: Icons.document_scanner_outlined, label: 'Document scan'),
+  _MenuItemData(icon: Icons.local_shipping_outlined, label: 'Shipping'),
+  _MenuItemData(icon: Icons.directions_outlined, label: 'Navigate'),
   _MenuItemData(icon: Icons.calendar_month_outlined, label: 'Scheduler'),
-  _MenuItemData(icon: Icons.videocam_outlined, label: 'Scheduler'),
+  _MenuItemData(icon: Icons.videocam_outlined, label: 'Video'),
 ];
 
 // ─── Screen ──────────────────────────────────────────────────────────────────
@@ -89,9 +93,9 @@ class _DashboardHeader extends StatelessWidget {
 
     // From Figma: blue area is 168px (including 47px iOS status bar).
     // Non-status-bar blue portion ≈ 121px.
-    // Tiles (153px tall) start at ~60px below status bar and extend into white area.
+    // Tiles (153px tall) start below nav lockup (wordmark + tagline).
     const nonStatusBlue = 121.0;
-    const tilesOffsetFromStatusBottom = 60.0;
+    const tilesOffsetFromStatusBottom = 62.0;
     const tilesHeight = 153.0;
 
     final blueHeight = topPad + nonStatusBlue;
@@ -108,10 +112,13 @@ class _DashboardHeader extends StatelessWidget {
             height: blueHeight,
             child: const ColoredBox(color: _kBlue),
           ),
-          // Nav row (hamburger + logo + icons)
+          // Nav row — must have bounded height: Positioned(top/left/right) alone
+          // leaves maxHeight unbounded on web, so Row/SvgPicture often paint nothing.
           Positioned(
             top: topPad + 10,
-            left: 0, right: 0,
+            left: 0,
+            right: 0,
+            height: 44,
             child: const _HeaderNavRow(),
           ),
           // Tiles (overlapping blue → white)
@@ -131,32 +138,55 @@ class _DashboardHeader extends StatelessWidget {
 class _HeaderNavRow extends StatelessWidget {
   const _HeaderNavRow();
 
+  /// Figma `22:341` / `22:347`: logo frame 167×26 (viewBox 166.274×26).
+  static const double _logoW = 167;
+  static const double _logoH = 26;
+
   @override
   Widget build(BuildContext context) {
+    // Figma `Transflo Header buttons` (22:341): menu+logo left, actions right, px-16.
+    final logo = SvgPicture.asset(
+      _kDashboardHeaderLogoAsset,
+      width: _logoW,
+      height: _logoH,
+      fit: BoxFit.contain,
+      // Wordmark is white in the SVG; no ColorFilter (avoids wiping ® / subtle paths).
+    );
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          // Hamburger menu
-          const Icon(Icons.menu, color: Colors.white, size: 22),
-          const SizedBox(width: 14),
-          // Logo
-          SvgPicture.asset(
-            'assets/images/ebol_logo.svg',
-            height: 24,
-            colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 23,
+                height: 16,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Icon(Icons.menu, color: Colors.white, size: 20),
+                ),
+              ),
+              const SizedBox(width: 17),
+              SizedBox(width: _logoW, height: _logoH, child: logo),
+            ],
           ),
           const Spacer(),
-          // Profile icon
-          const Icon(Icons.account_circle_outlined, color: Colors.white, size: 30),
-          // Divider
-          Container(
-            width: 1, height: 22,
-            margin: const EdgeInsets.symmetric(horizontal: 8),
-            color: Colors.white54,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.account_circle_outlined, color: Colors.white, size: 30),
+              Container(
+                width: 1,
+                height: 22,
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+                color: Colors.white54,
+              ),
+              const Icon(Icons.grid_view_rounded, color: Colors.white, size: 28),
+            ],
           ),
-          // Grid / apps icon
-          const Icon(Icons.grid_view_rounded, color: Colors.white, size: 28),
         ],
       ),
     );

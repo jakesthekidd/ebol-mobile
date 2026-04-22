@@ -29,7 +29,11 @@ class DocumentCompletenessChip extends ConsumerWidget {
         optional++;
       }
     }
-    if (blocking == 0 && optional > 0) {
+    // Hide the chip entirely when there is nothing to surface.
+    // "Document complete" is misleading on home-screen cards for shipments
+    // whose completeness data hasn't been seeded yet (i.e. the detail screen
+    // was never opened), because an empty item list also means "not loaded".
+    if (blocking == 0) {
       return const SizedBox.shrink();
     }
     final summary = DocumentCompletenessSummary(

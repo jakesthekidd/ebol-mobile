@@ -6,8 +6,11 @@ import '../../../app/router/app_router.dart';
 import '../../../app/theme/app_colors.dart';
 import '../domain/document_completeness_item.dart';
 import '../domain/document_completeness_query.dart';
+import '../domain/shipment_detail_model.dart';
 import 'bol_signing_state_provider.dart';
+import 'completed_shipments_provider.dart';
 import 'document_completeness_provider.dart';
+import 'shipments_provider.dart';
 import 'signature/signature_provider.dart';
 import 'widgets/document_completeness_chip.dart';
 import 'widgets/ebol_module_shell.dart';
@@ -26,29 +29,180 @@ class ShipmentDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _ShipmentDetailScreenState extends ConsumerState<ShipmentDetailScreen> {
-  late final _ShipmentDetailData _shipment;
+  ShipmentDetail? _shipment;
+
+  /// Guard: prevents the completion sheet being queued multiple times in the
+  /// same session before the user interacts with it.
+  bool _completionShown = false;
+
+  bool _isShipmentFullyComplete(
+    Map<String, BolSigningStatus> signingStates,
+    List<DocumentCompletenessItem> completenessItems,
+  ) {
+    // Guard: an empty BOL list must never be treated as complete.
+    if (_shipment == null || _shipment!.bols.isEmpty) return false;
+    final allSigned = _shipment!.bols.every((bol) {
+      final status = signingStates[bol.bolNumber] ??
+          BolSigningStatus(
+            driverSigned: bol.initialDriverSigned,
+            consigneeSigned: bol.initialConsigneeSigned,
+          );
+      // Requires BOTH driver AND consignee to have signed.
+      return status.driverSigned && status.consigneeSigned;
+    });
+    return allSigned && completenessItems.isEmpty;
+  }
+
+  void _showCompletionSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      isDismissible: false,
+      enableDrag: false,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final bottom = MediaQuery.paddingOf(ctx).bottom;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(24, 36, 24, 24 + bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 80,
+                height: 80,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFE5F9EA),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.check_circle_rounded,
+                  color: Color(0xFF00BF30),
+                  size: 44,
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'Shipment Complete!',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1A1A2E),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'All BOLs are signed and data is\ncollected for shipment #${widget.shipmentId}.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 14,
+                  color: Color(0xFF64748B),
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 32),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    ref
+                        .read(completedShipmentIdsProvider.notifier)
+                        .markComplete(widget.shipmentId);
+                    context.go(AppRoutes.ebolHome);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    elevation: 0,
+                  ),
+                  child: const Text(
+                    'Move to Recents',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  'Keep in Active for now',
+                  style: TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   @override
   void initState() {
     super.initState();
-    _shipment = _getMockShipment(widget.shipmentId);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _loadShipmentDetail();
+  }
+
+  Future<void> _loadShipmentDetail() async {
+    try {
+      final detail = await ref.read(
+        shipmentDetailProvider(widget.shipmentId).future,
+      );
+      if (!mounted) return;
+      setState(() => _shipment = detail);
       final notifier = ref.read(bolSigningStateProvider.notifier);
-      for (final bol in _shipment.bols) {
+      for (final bol in detail.bols) {
         notifier.initFromMock(
           bol.bolNumber,
           driverSigned: bol.initialDriverSigned,
           consigneeSigned: bol.initialConsigneeSigned,
         );
       }
+      // Only seed completeness fields for BOLs that haven't been fully
+      // signed yet — completed/consignee_signed BOLs have no pending work.
+      final pendingBols = detail.bols
+          .where((b) => b.status != 'completed' && b.status != 'consignee_signed')
+          .toList();
+      seedBolRequiredFields(
+        ref.read(documentCompletenessProvider.notifier),
+        widget.shipmentId,
+        pendingBols.map((b) => b.bolNumber).toList(),
+        arrivalTime: detail.arrivalTime,
+        packageWeights: {
+          for (final b in pendingBols) b.bolNumber: b.packageWeight,
+        },
+      );
       seedDocumentCompletenessDemo(
         ref.read(documentCompletenessProvider.notifier),
       );
-    });
+    } catch (_) {
+      // Detail fetch failed; screen will show a loading indicator
+      // until data arrives or connection is restored.
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_shipment == null) {
+      return EbolModuleShell(
+        child: Scaffold(
+          backgroundColor: AppColors.backgroundLight,
+          body: const Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
+
     final signingStates = ref.watch(bolSigningStateProvider);
     final completenessItems =
         ref.watch(documentCompletenessProvider)[widget.shipmentId] ??
@@ -56,8 +210,17 @@ class _ShipmentDetailScreenState extends ConsumerState<ShipmentDetailScreen> {
     final masterBlocking = completenessMasterItems(completenessItems)
         .where((e) => e.blocking)
         .length;
-    final anyBlockingFields =
-        completenessItems.where((e) => e.blocking).isNotEmpty;
+    final completedIds = ref.watch(completedShipmentIdsProvider);
+
+    // Trigger completion sheet once when the shipment first becomes fully done.
+    if (_isShipmentFullyComplete(signingStates, completenessItems) &&
+        !completedIds.contains(widget.shipmentId) &&
+        !_completionShown) {
+      _completionShown = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showCompletionSheet();
+      });
+    }
 
     return EbolModuleShell(
       child: Scaffold(
@@ -97,66 +260,37 @@ class _ShipmentDetailScreenState extends ConsumerState<ShipmentDetailScreen> {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Compact top status row — chip only, with a brief label when
+            // shipment-wide fields are pending (those can go on any BOL).
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-              child: masterBlocking > 0
-                ? Material(
-                    color: const Color(0xFFEFF6FF),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(
-                            Icons.layers_outlined,
-                            size: 20,
-                            color: Color(0xFF1D4ED8),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              masterBlocking == 1
-                                  ? 'Shipment-wide field: open View & Sign on any BOL, then Fields.'
-                                  : '$masterBlocking shipment-wide fields: View & Sign → Fields.',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF1E3A8A),
-                                height: 1.35,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          DocumentCompletenessChip(
-                            shipmentNumber: widget.shipmentId,
-                            compact: true,
-                          ),
-                        ],
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+              child: Row(
+                children: [
+                  if (masterBlocking > 0) ...[
+                    const Icon(
+                      Icons.layers_outlined,
+                      size: 15,
+                      color: Color(0xFF1D4ED8),
+                    ),
+                    const SizedBox(width: 6),
+                    const Expanded(
+                      child: Text(
+                        'Shipment-wide data fields pending',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF1E3A8A),
+                        ),
                       ),
                     ),
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: anyBlockingFields
-                            ? Text(
-                                'Finish line fields in View & Sign (Fields).',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  height: 1.35,
-                                  color: Colors.black.withValues(alpha: 0.55),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                      DocumentCompletenessChip(
-                        shipmentNumber: widget.shipmentId,
-                        compact: true,
-                      ),
-                    ],
+                  ] else
+                    const Spacer(),
+                  DocumentCompletenessChip(
+                    shipmentNumber: widget.shipmentId,
+                    compact: true,
                   ),
+                ],
+              ),
             ),
             Expanded(
               child: ListView(
@@ -180,7 +314,7 @@ class _ShipmentDetailScreenState extends ConsumerState<ShipmentDetailScreen> {
     required String shipmentId,
   }) {
     final orderedStopIds = <String>[];
-    for (final b in _shipment.bols) {
+    for (final b in _shipment!.bols) {
       if (!orderedStopIds.contains(b.stopId)) {
         orderedStopIds.add(b.stopId);
       }
@@ -188,7 +322,7 @@ class _ShipmentDetailScreenState extends ConsumerState<ShipmentDetailScreen> {
     final children = <Widget>[];
     for (final stopId in orderedStopIds) {
       final bolsHere =
-          _shipment.bols.where((b) => b.stopId == stopId).toList();
+          _shipment!.bols.where((b) => b.stopId == stopId).toList();
       final stopName = bolsHere.first.stopName;
       for (var i = 0; i < bolsHere.length; i++) {
         final bol = bolsHere[i];
@@ -301,7 +435,7 @@ class _BolCard extends StatelessWidget {
     this.stopBanner,
   });
 
-  final _BolData bol;
+  final BolDetail bol;
   final BolSigningStatus signingStatus;
   final String shipmentNumber;
   final List<DocumentCompletenessItem> completenessItems;
@@ -341,21 +475,36 @@ class _BolCard extends StatelessWidget {
                 bol: bol,
                 completenessItems: completenessItems,
                 omitStopLine: stopBanner != null,
-                suppressLineStatusChip: stopBanner != null &&
-                    stopHasOpenBlocking(
-                      completenessItems,
-                      stopBanner!.stopId,
-                    ),
+                suppressLineStatusChip: (stopBanner != null &&
+                        stopHasOpenBlocking(
+                          completenessItems,
+                          stopBanner!.stopId,
+                        )) ||
+                    // Bottom banner handles this when fully signed; avoid double indicator.
+                    (signingStatus.driverSigned && signingStatus.consigneeSigned),
+                onDataNeededTap: () => context.push(
+                  AppRoutes.documentSigningPath(bol.bolNumber),
+                  extra: {
+                    'bolId': bol.id,
+                    'bolNumber': bol.bolNumber,
+                    'totalPages': bol.pageCount,
+                    'signerRole': SignerRole.driver,
+                    'shipmentNumber': shipmentNumber,
+                    'pdfUrl': bol.pdfUrl,
+                  },
+                ),
               ),
               _BolDocumentPreview(bol: bol),
               _BolSignatureStatus(
                 driverSigned: signingStatus.driverSigned,
                 consigneeSigned: signingStatus.consigneeSigned,
+                rawBolStatus: bol.status,
               ),
               _BolActions(
                 bol: bol,
                 signingStatus: signingStatus,
                 shipmentNumber: shipmentNumber,
+                completenessItems: completenessItems,
               ),
             ],
           ),
@@ -371,12 +520,14 @@ class _BolHeader extends StatelessWidget {
     required this.completenessItems,
     this.omitStopLine = false,
     this.suppressLineStatusChip = false,
+    this.onDataNeededTap,
   });
 
-  final _BolData bol;
+  final BolDetail bol;
   final List<DocumentCompletenessItem> completenessItems;
   final bool omitStopLine;
   final bool suppressLineStatusChip;
+  final VoidCallback? onDataNeededTap;
 
   @override
   Widget build(BuildContext context) {
@@ -407,12 +558,15 @@ class _BolHeader extends StatelessWidget {
                         fontWeight: FontWeight.w400,
                       ),
                     ),
-                    Text(
-                      bol.bolNumber,
-                      style: const TextStyle(
-                        color: Colors.black,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                    Flexible(
+                      child: Text(
+                        bol.bolNumber,
+                        style: const TextStyle(
+                          color: Colors.black,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],
@@ -448,20 +602,36 @@ class _BolHeader extends StatelessWidget {
           if (lineBlocking && !suppressLineStatusChip)
             Padding(
               padding: const EdgeInsets.only(right: 4),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFF7ED),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFFDBA74)),
-                ),
-                child: const Text(
-                  'Data needed',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF9A3412),
+              child: GestureDetector(
+                onTap: onDataNeededTap,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF7ED),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFFDBA74)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'Data needed',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF9A3412),
+                        ),
+                      ),
+                      if (onDataNeededTap != null) ...[
+                        const SizedBox(width: 3),
+                        const Icon(
+                          Icons.arrow_forward,
+                          size: 10,
+                          color: Color(0xFF9A3412),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
@@ -483,7 +653,7 @@ class _BolHeader extends StatelessWidget {
 class _BolDocumentPreview extends StatelessWidget {
   const _BolDocumentPreview({required this.bol});
 
-  final _BolData bol;
+  final BolDetail bol;
 
   @override
   Widget build(BuildContext context) {
@@ -498,8 +668,14 @@ class _BolDocumentPreview extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
+          clipBehavior: Clip.hardEdge,
           child: Stack(
+            clipBehavior: Clip.hardEdge,
             children: [
+              // Card thumbnail is always the static placeholder — the real
+              // PDF iframe only renders on the full signing screen.  Embedding
+              // an iframe here shows Chrome's PDF toolbar and steals pointer
+              // events from the card.
               const Positioned.fill(
                 child: _BolDocumentPlaceholder(),
               ),
@@ -614,13 +790,21 @@ class _BolSignatureStatus extends StatelessWidget {
   const _BolSignatureStatus({
     required this.driverSigned,
     required this.consigneeSigned,
+    required this.rawBolStatus,
   });
 
   final bool driverSigned;
   final bool consigneeSigned;
 
+  /// Raw bols.status from DB — used to distinguish "claimed" from "pending"
+  /// when the driver hasn't signed yet.
+  final String rawBolStatus;
+
   @override
   Widget build(BuildContext context) {
+    final driverClaimed =
+        !driverSigned && rawBolStatus == 'claimed';
+
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Row(
@@ -629,6 +813,7 @@ class _BolSignatureStatus extends StatelessWidget {
             child: _SignatureChip(
               label: 'Driver',
               isSigned: driverSigned,
+              isClaimed: driverClaimed,
             ),
           ),
           const SizedBox(width: 16),
@@ -648,19 +833,42 @@ class _SignatureChip extends StatelessWidget {
   const _SignatureChip({
     required this.label,
     required this.isSigned,
+    this.isClaimed = false,
   });
 
   final String label;
   final bool isSigned;
 
+  /// True when the driver has claimed the BOL but not yet signed it.
+  final bool isClaimed;
+
   @override
   Widget build(BuildContext context) {
-    final bgColor =
-        isSigned ? const Color(0xFFE5F9EA) : const Color(0xFFF6F9FC);
-    final iconColor =
-        isSigned ? const Color(0xFF00BF30) : const Color(0x80000000);
-    final textColor =
-        isSigned ? const Color(0xFF004C13) : const Color(0x80000000);
+    final Color bgColor;
+    final Color iconColor;
+    final Color textColor;
+    final IconData icon;
+    final String statusLabel;
+
+    if (isSigned) {
+      bgColor = const Color(0xFFE5F9EA);
+      iconColor = const Color(0xFF00BF30);
+      textColor = const Color(0xFF004C13);
+      icon = Icons.check_circle;
+      statusLabel = 'Signed';
+    } else if (isClaimed) {
+      bgColor = const Color(0xFFFFF7ED);
+      iconColor = const Color(0xFFD97706);
+      textColor = const Color(0xFF92400E);
+      icon = Icons.lock_outline;
+      statusLabel = 'Claimed';
+    } else {
+      bgColor = const Color(0xFFF6F9FC);
+      iconColor = const Color(0x80000000);
+      textColor = const Color(0x80000000);
+      icon = Icons.draw_outlined;
+      statusLabel = 'Not Signed';
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -670,11 +878,7 @@ class _SignatureChip extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(
-            isSigned ? Icons.check_circle : Icons.draw_outlined,
-            size: 17,
-            color: iconColor,
-          ),
+          Icon(icon, size: 17, color: iconColor),
           const SizedBox(width: 8),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -690,7 +894,7 @@ class _SignatureChip extends StatelessWidget {
                 ),
               ),
               Text(
-                isSigned ? 'Signed' : 'Not Signed',
+                statusLabel,
                 style: TextStyle(
                   color: textColor,
                   fontSize: 10,
@@ -706,30 +910,134 @@ class _SignatureChip extends StatelessWidget {
   }
 }
 
-class _BolActions extends StatelessWidget {
+class _BolActions extends ConsumerWidget {
   const _BolActions({
     required this.bol,
     required this.signingStatus,
     required this.shipmentNumber,
+    required this.completenessItems,
   });
 
-  final _BolData bol;
+  final BolDetail bol;
   final BolSigningStatus signingStatus;
   final String shipmentNumber;
+  final List<DocumentCompletenessItem> completenessItems;
 
-  void _navigateToSigning(BuildContext context, SignerRole role) {
-    context.push(
+  Future<void> _navigateToSigning(
+      BuildContext context, WidgetRef ref, SignerRole role) async {
+    final signed = await context.push<bool>(
       AppRoutes.documentSigningPath(bol.bolNumber),
       extra: {
+        'bolId': bol.id,
         'bolNumber': bol.bolNumber,
         'totalPages': bol.pageCount,
         'signerRole': role,
         'shipmentNumber': shipmentNumber,
+        'pdfUrl': bol.pdfUrl,
+      },
+    );
+    // Bug Fix 6: after consignee signs, show a completion sheet with
+    // "Done" and "View Recents" so the driver knows what to do next.
+    if (signed == true &&
+        role == SignerRole.consignee &&
+        context.mounted) {
+      await _showConsigneeSuccessSheet(context, ref);
+    }
+  }
+
+  Future<void> _showConsigneeSuccessSheet(
+      BuildContext context, WidgetRef ref) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      isDismissible: false,
+      enableDrag: false,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final bottom = MediaQuery.paddingOf(ctx).bottom;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(24, 36, 24, 24 + bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFE5F9EA),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.check_circle_rounded,
+                  color: Color(0xFF00BF30),
+                  size: 40,
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Consignee Signed',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1A1A2E),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'BOL ${bol.bolNumber} has been signed by the consignee.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 14,
+                  color: Color(0xFF64748B),
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 32),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    elevation: 0,
+                  ),
+                  child: const Text(
+                    'Done',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  // Jump to Recents tab (index 2) on the eBOL home screen.
+                  ref.read(ebolInitialTabProvider.notifier).state = 2;
+                  context.go(AppRoutes.ebolHome);
+                },
+                child: const Text(
+                  'View Recents',
+                  style: TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
       },
     );
   }
 
-  Future<void> _openConsigneeSignatureSheet(BuildContext context) async {
+  Future<void> _openConsigneeSignatureSheet(
+      BuildContext context, WidgetRef ref) async {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.white,
@@ -788,7 +1096,7 @@ class _BolActions extends StatelessWidget {
                 ),
                 onTap: () {
                   Navigator.pop(sheetContext);
-                  _navigateToSigning(context, SignerRole.consignee);
+                  _navigateToSigning(context, ref, SignerRole.consignee);
                 },
               ),
               const Divider(height: 24),
@@ -826,33 +1134,88 @@ class _BolActions extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (signingStatus.driverSigned && signingStatus.consigneeSigned) {
+      final pendingItems =
+          completenessItemsApplicableToBol(completenessItems, bol.bolNumber);
+      final hasDataPending = pendingItems.isNotEmpty;
+
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: const Color(0xFFE5F9EA),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: const Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.check_circle, color: Color(0xFF00BF30), size: 16),
-              SizedBox(width: 8),
-              Text(
-                'Fully Signed',
-                style: TextStyle(
-                  color: Color(0xFF004C13),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+        child: hasDataPending
+            ? Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF7ED),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: const Color(0xFFFDBA74)),
+                ),
+                child: Row(
+                  children: [
+                    const SizedBox(width: 12),
+                    const Icon(Icons.check_circle,
+                        color: Color(0xFF00BF30), size: 14),
+                    const SizedBox(width: 6),
+                    const Expanded(
+                      child: Text(
+                        'Signed · Data incomplete',
+                        style: TextStyle(
+                          color: Color(0xFF9A3412),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          _navigateToSigning(context, ref, SignerRole.driver),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF9A3412),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Complete data',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          SizedBox(width: 4),
+                          Icon(Icons.arrow_forward, size: 13),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE5F9EA),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.check_circle,
+                        color: Color(0xFF00BF30), size: 16),
+                    SizedBox(width: 8),
+                    Text(
+                      'Fully Signed',
+                      style: TextStyle(
+                        color: Color(0xFF004C13),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
-        ),
       );
     }
 
@@ -865,7 +1228,7 @@ class _BolActions extends StatelessWidget {
               width: double.infinity,
               child: ElevatedButton.icon(
                 onPressed: () =>
-                    _navigateToSigning(context, SignerRole.driver),
+                    _navigateToSigning(context, ref, SignerRole.driver),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
@@ -890,7 +1253,7 @@ class _BolActions extends StatelessWidget {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                onPressed: () => _openConsigneeSignatureSheet(context),
+                onPressed: () => _openConsigneeSignatureSheet(context, ref),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
@@ -917,102 +1280,6 @@ class _BolActions extends StatelessWidget {
   }
 }
 
-// Data classes
-
-class _BolData {
-  const _BolData({
-    required this.bolNumber,
-    required this.stopId,
-    required this.stopName,
-    required this.pageCount,
-    required this.initialDriverSigned,
-    required this.initialConsigneeSigned,
-  });
-
-  final String bolNumber;
-  final String stopId;
-  final String stopName;
-  final int pageCount;
-  final bool initialDriverSigned;
-  final bool initialConsigneeSigned;
-}
-
-class _ShipmentDetailData {
-  const _ShipmentDetailData({
-    required this.shipmentId,
-    required this.bols,
-  });
-
-  final String shipmentId;
-  final List<_BolData> bols;
-}
-
-_ShipmentDetailData _getMockShipment(String shipmentId) {
-  final mockShipments = {
-    '12345678': const _ShipmentDetailData(
-      shipmentId: '12345678',
-      bols: [
-        _BolData(
-          bolNumber: 'BOL-2024-001',
-          stopId: 'stop_1',
-          stopName: 'UNITETEST Warehouse',
-          pageCount: 3,
-          initialDriverSigned: false,
-          initialConsigneeSigned: false,
-        ),
-        _BolData(
-          bolNumber: 'BOL-2024-002',
-          stopId: 'stop_2',
-          stopName: 'Chicago Distribution',
-          pageCount: 2,
-          initialDriverSigned: true,
-          initialConsigneeSigned: false,
-        ),
-        _BolData(
-          bolNumber: 'BOL-2024-003',
-          stopId: 'stop_3',
-          stopName: 'Detroit Hub',
-          pageCount: 4,
-          initialDriverSigned: true,
-          initialConsigneeSigned: true,
-        ),
-      ],
-    ),
-    '87654321': const _ShipmentDetailData(
-      shipmentId: '87654321',
-      bols: [
-        _BolData(
-          bolNumber: 'CHI-2024-001',
-          stopId: 'chi_1',
-          stopName: 'Chicago Distribution',
-          pageCount: 2,
-          initialDriverSigned: true,
-          initialConsigneeSigned: true,
-        ),
-        _BolData(
-          bolNumber: 'CHI-2024-002',
-          stopId: 'chi_2',
-          stopName: 'Memphis Yard',
-          pageCount: 1,
-          initialDriverSigned: true,
-          initialConsigneeSigned: false,
-        ),
-      ],
-    ),
-  };
-
-  return mockShipments[shipmentId] ??
-      _ShipmentDetailData(
-        shipmentId: shipmentId,
-        bols: const [
-          _BolData(
-            bolNumber: 'UNKNOWN',
-            stopId: 'unknown',
-            stopName: 'Unknown Stop',
-            pageCount: 1,
-            initialDriverSigned: false,
-            initialConsigneeSigned: false,
-          ),
-        ],
-      );
-}
+// _BolData, _ShipmentDetailData, and _getMockShipment removed.
+// Data now comes from ShipmentDetail / BolDetail domain models via
+// shipmentDetailProvider (Supabase).

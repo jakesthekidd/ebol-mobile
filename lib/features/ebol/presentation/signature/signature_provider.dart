@@ -6,9 +6,15 @@ import '../../domain/signature_model.dart';
 
 enum SignerRole { driver, consignee }
 
+/// Composite key: (role, bolNumber).
+/// Using a per-BOL key ensures that driver signatures placed on BOL-A are
+/// never visible when opening BOL-B, and the consignee reads exactly the
+/// placements for the BOL they are signing.
+typedef SignatureKey = (SignerRole, String);
+
 final signatureProvider = StateNotifierProvider.family<SignatureNotifier,
-    SignatureState, SignerRole>(
-  (ref, role) => SignatureNotifier(),
+    SignatureState, SignatureKey>(
+  (ref, key) => SignatureNotifier(),
 );
 
 class SignatureState {

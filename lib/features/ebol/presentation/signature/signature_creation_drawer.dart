@@ -2,40 +2,27 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../domain/signature_model.dart';
-import 'draw_signature_screen.dart';
-import 'type_signature_screen.dart';
 
+/// Bottom-sheet menu that lets the user choose HOW to create a signature.
+///
+/// Navigation is intentionally NOT performed here.  Instead the drawer calls
+/// [onDrawTapped], [onTypeSignatureTapped], or [onTypeValueTapped] so that the
+/// parent screen (which owns a stable [BuildContext]) can handle the push.
+/// This avoids the silent-push-failure that occurs when we try to push from
+/// the bottom sheet's own context after it has been popped.
 class SignatureCreationDrawer extends StatelessWidget {
   const SignatureCreationDrawer({
     super.key,
     required this.onSignatureCreated,
+    required this.onDrawTapped,
+    required this.onTypeSignatureTapped,
+    required this.onTypeValueTapped,
   });
 
   final void Function(SignatureData signature) onSignatureCreated;
-
-  void _openDrawSignature(BuildContext context) {
-    Navigator.pop(context);
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => DrawSignatureScreen(
-          onSignatureCreated: onSignatureCreated,
-        ),
-      ),
-    );
-  }
-
-  void _openTypeSignature(BuildContext context) {
-    Navigator.pop(context);
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => TypeSignatureScreen(
-          onSignatureCreated: onSignatureCreated,
-        ),
-      ),
-    );
-  }
+  final VoidCallback onDrawTapped;
+  final VoidCallback onTypeSignatureTapped;
+  final VoidCallback onTypeValueTapped;
 
   @override
   Widget build(BuildContext context) {
@@ -71,14 +58,30 @@ class SignatureCreationDrawer extends StatelessWidget {
               icon: Icons.edit,
               title: 'Create a signature',
               subtitle: 'Draw your signature',
-              onTap: () => _openDrawSignature(context),
+              onTap: () {
+                Navigator.pop(context);
+                onDrawTapped();
+              },
             ),
             const SizedBox(height: 12),
             _OptionTile(
               icon: Icons.keyboard,
               title: 'Type a signature',
               subtitle: 'Type your name in script font',
-              onTap: () => _openTypeSignature(context),
+              onTap: () {
+                Navigator.pop(context);
+                onTypeSignatureTapped();
+              },
+            ),
+            const SizedBox(height: 12),
+            _OptionTile(
+              icon: Icons.text_fields_rounded,
+              title: 'Type a value',
+              subtitle: 'Add a reference, PO number, or note',
+              onTap: () {
+                Navigator.pop(context);
+                onTypeValueTapped();
+              },
             ),
             const SizedBox(height: 24),
             TextButton(

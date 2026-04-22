@@ -29,6 +29,22 @@ class SignatureRenderer extends StatelessWidget {
       );
     }
 
+    if (signature.type == SignatureType.typedValue &&
+        signature.typedValue != null) {
+      return FittedBox(
+        fit: BoxFit.contain,
+        child: Text(
+          signature.typedValue!,
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w600,
+            color: color,
+            letterSpacing: -0.3,
+          ),
+        ),
+      );
+    }
+
     return CustomPaint(
       painter: _StrokePainter(strokes: signature.strokes, color: color),
     );

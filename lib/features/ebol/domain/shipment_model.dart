@@ -2,37 +2,61 @@ import 'package:equatable/equatable.dart';
 
 class Bol extends Equatable {
   const Bol({
+    required this.id,
     required this.bolNumber,
     required this.shipperName,
     this.driverSigned = false,
     this.consigneeSigned = false,
     this.totalPages = 1,
+    this.claimedByEmail,
+    this.pdfUrl,
   });
 
+  /// Supabase UUID — primary key of the bols row.
+  final String id;
   final String bolNumber;
   final String shipperName;
   final bool driverSigned;
   final bool consigneeSigned;
   final int totalPages;
 
+  /// Email of the driver who claimed this specific BOL, or null if unclaimed.
+  /// In multi-driver shipments, different drivers may claim different BOLs.
+  final String? claimedByEmail;
+
+  /// Public URL of the uploaded BOL PDF from Supabase storage (bols.pdf_url).
+  /// Null for demo/mock shipments — falls back to the placeholder renderer.
+  final String? pdfUrl;
+
+  bool isMine(String currentDriverEmail) => claimedByEmail == currentDriverEmail;
+  bool isClaimedByOther(String currentDriverEmail) =>
+      claimedByEmail != null && claimedByEmail != currentDriverEmail;
+
   Bol copyWith({
+    String? id,
     String? bolNumber,
     String? shipperName,
     bool? driverSigned,
     bool? consigneeSigned,
     int? totalPages,
+    String? claimedByEmail,
+    String? pdfUrl,
   }) {
     return Bol(
+      id: id ?? this.id,
       bolNumber: bolNumber ?? this.bolNumber,
       shipperName: shipperName ?? this.shipperName,
       driverSigned: driverSigned ?? this.driverSigned,
       consigneeSigned: consigneeSigned ?? this.consigneeSigned,
       totalPages: totalPages ?? this.totalPages,
+      claimedByEmail: claimedByEmail ?? this.claimedByEmail,
+      pdfUrl: pdfUrl ?? this.pdfUrl,
     );
   }
 
   @override
-  List<Object?> get props => [bolNumber, shipperName, driverSigned, consigneeSigned, totalPages];
+  List<Object?> get props =>
+      [id, bolNumber, shipperName, driverSigned, consigneeSigned, totalPages, claimedByEmail, pdfUrl];
 }
 
 class Shipment extends Equatable {

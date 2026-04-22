@@ -41,6 +41,9 @@ dependencies:
   flutter_map: ^6.1.0
   latlong2: ^0.9.1
 
+  # PDF viewer (supports Flutter web + mobile via PDFium/WASM)
+  pdfrx: ^1.0.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

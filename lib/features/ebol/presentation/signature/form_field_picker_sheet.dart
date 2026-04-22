@@ -84,7 +84,7 @@ class _FormFieldPickerBody extends ConsumerWidget {
     }
 
     if (displayText == null || displayText.isEmpty) return;
-    if (context.mounted) Navigator.of(context).pop();
+    if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
     onPicked(item, displayText);
   }
 

@@ -51,7 +51,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
     if (!mounted) return;
 
-    context.go(AppRoutes.dashboard);
+    context.go(
+      onboardingComplete ? AppRoutes.dashboard : AppRoutes.onboarding,
+    );
   }
 
   @override
@@ -81,7 +83,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                 Text(
                   'Touchless Electronic Documentation',
                   style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: Colors.white.withOpacity(0.75),
+                    color: Colors.white.withValues(alpha: 0.75),
                   ),
                 ),
               ],

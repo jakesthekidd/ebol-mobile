@@ -3,39 +3,40 @@ import 'package:latlong2/latlong.dart';
 import '../domain/shipment_model.dart';
 import '../domain/shipper_model.dart';
 
-const kMockUserLocation = LatLng(39.7392, -104.9903);
+// Centered on 3200 Fulton Industrial Blvd SW, Atlanta GA 30336
+const kMockUserLocation = LatLng(33.7488, -84.5307);
 
 const kMockShippers = [
   Shipper(
     id: 'shipper_1',
     name: 'UNITE PICK UP',
-    address: '597 Street Dr, Denver, Co 987642',
-    latitude: 39.7456,
-    longitude: -104.9876,
+    address: '3200 Fulton Industrial Blvd SW, Atlanta, GA 30336',
+    latitude: 33.7505,
+    longitude: -84.5340,
     shipmentIds: ['12345678', '12345679', '12349999'],
   ),
   Shipper(
     id: 'shipper_2',
     name: 'JPI SHIPPER',
-    address: '1234 Commerce Way, Denver, CO 80202',
-    latitude: 39.7320,
-    longitude: -104.9950,
+    address: '1234 Commerce Dr, Atlanta, GA 30336',
+    latitude: 33.7460,
+    longitude: -84.5250,
     shipmentIds: ['87654321', '87654322'],
   ),
   Shipper(
     id: 'shipper_3',
     name: 'ROCKY FREIGHT',
-    address: '890 Industrial Blvd, Denver, CO 80216',
-    latitude: 39.7510,
-    longitude: -104.9780,
+    address: '890 Fulton Industrial Ct, Atlanta, GA 30336',
+    latitude: 33.7530,
+    longitude: -84.5400,
     shipmentIds: ['55512399'],
   ),
   Shipper(
     id: 'shipper_4',
     name: 'MILE HIGH LOGISTICS',
-    address: '456 Warehouse Rd, Denver, CO 80239',
-    latitude: 39.7280,
-    longitude: -105.0050,
+    address: '456 Boulder Park Dr SW, Atlanta, GA 30336',
+    latitude: 33.7440,
+    longitude: -84.5370,
     shipmentIds: ['99887766', '99887767'],
   ),
 ];
@@ -50,6 +51,7 @@ final kMockFindShipments = <String, Shipment>{
     pagesCount: 5,
     bols: [
       Bol(
+        id: '',
         bolNumber: 'BOL-2024-101',
         shipperName: 'UNITE PICK UP',
         driverSigned: false,
@@ -57,6 +59,7 @@ final kMockFindShipments = <String, Shipment>{
         totalPages: 2,
       ),
       Bol(
+        id: '',
         bolNumber: 'BOL-2024-102',
         shipperName: 'UNITE PICK UP',
         driverSigned: false,
@@ -64,6 +67,7 @@ final kMockFindShipments = <String, Shipment>{
         totalPages: 2,
       ),
       Bol(
+        id: '',
         bolNumber: 'BOL-2024-103',
         shipperName: 'UNITE PICK UP',
         driverSigned: false,
@@ -81,6 +85,7 @@ final kMockFindShipments = <String, Shipment>{
     pagesCount: 4,
     bols: [
       Bol(
+        id: '',
         bolNumber: 'BOL-2024-201',
         shipperName: 'UNITE PICK UP',
         driverSigned: false,
@@ -88,6 +93,7 @@ final kMockFindShipments = <String, Shipment>{
         totalPages: 2,
       ),
       Bol(
+        id: '',
         bolNumber: 'BOL-2024-202',
         shipperName: 'UNITE PICK UP',
         driverSigned: false,
@@ -105,6 +111,7 @@ final kMockFindShipments = <String, Shipment>{
     pagesCount: 3,
     bols: [
       Bol(
+        id: '',
         bolNumber: 'BOL-2024-301',
         shipperName: 'UNITE PICK UP',
         driverSigned: false,
@@ -122,6 +129,7 @@ final kMockFindShipments = <String, Shipment>{
     pagesCount: 6,
     bols: [
       Bol(
+        id: '',
         bolNumber: 'JPI-2024-001',
         shipperName: 'JPI SHIPPER',
         driverSigned: false,
@@ -129,6 +137,7 @@ final kMockFindShipments = <String, Shipment>{
         totalPages: 3,
       ),
       Bol(
+        id: '',
         bolNumber: 'JPI-2024-002',
         shipperName: 'JPI SHIPPER',
         driverSigned: false,
@@ -146,6 +155,7 @@ final kMockFindShipments = <String, Shipment>{
     pagesCount: 2,
     bols: [
       Bol(
+        id: '',
         bolNumber: 'JPI-2024-003',
         shipperName: 'JPI SHIPPER',
         driverSigned: false,
@@ -163,6 +173,7 @@ final kMockFindShipments = <String, Shipment>{
     pagesCount: 12,
     bols: [
       Bol(
+        id: '',
         bolNumber: 'RKY-2024-001',
         shipperName: 'ROCKY FREIGHT',
         driverSigned: false,
@@ -170,6 +181,7 @@ final kMockFindShipments = <String, Shipment>{
         totalPages: 3,
       ),
       Bol(
+        id: '',
         bolNumber: 'RKY-2024-002',
         shipperName: 'ROCKY FREIGHT',
         driverSigned: false,
@@ -177,6 +189,7 @@ final kMockFindShipments = <String, Shipment>{
         totalPages: 3,
       ),
       Bol(
+        id: '',
         bolNumber: 'RKY-2024-003',
         shipperName: 'ROCKY FREIGHT',
         driverSigned: false,
@@ -184,6 +197,7 @@ final kMockFindShipments = <String, Shipment>{
         totalPages: 3,
       ),
       Bol(
+        id: '',
         bolNumber: 'RKY-2024-004',
         shipperName: 'ROCKY FREIGHT',
         driverSigned: false,
@@ -201,6 +215,7 @@ final kMockFindShipments = <String, Shipment>{
     pagesCount: 3,
     bols: [
       Bol(
+        id: '',
         bolNumber: 'MHL-2024-001',
         shipperName: 'MILE HIGH LOGISTICS',
         driverSigned: false,
@@ -218,6 +233,7 @@ final kMockFindShipments = <String, Shipment>{
     pagesCount: 4,
     bols: [
       Bol(
+        id: '',
         bolNumber: 'MHL-2024-002',
         shipperName: 'MILE HIGH LOGISTICS',
         driverSigned: false,
@@ -225,6 +241,7 @@ final kMockFindShipments = <String, Shipment>{
         totalPages: 2,
       ),
       Bol(
+        id: '',
         bolNumber: 'MHL-2024-003',
         shipperName: 'MILE HIGH LOGISTICS',
         driverSigned: false,
@@ -254,8 +271,9 @@ List<Shipment> getShipmentsForShipper(Shipper shipper) {
       .toList();
 }
 
-/// Minimum digits before any shipment is returned (matches in-app copy; reduces ID enumeration).
-const kShipmentSearchMinPrefixLength = 6;
+/// Minimum characters before a search fires. 4 covers alphanumeric prefixes
+/// like "SHIP" while still preventing single-character fishing.
+const kShipmentSearchMinPrefixLength = 4;
 
 List<Shipment> searchShipments(Shipper shipper, String query) {
   final normalized = query.trim();

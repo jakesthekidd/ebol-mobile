@@ -9,14 +9,19 @@ import '../../domain/form_field_placement_model.dart';
 import '../../domain/signature_model.dart';
 import '../bol_signing_state_provider.dart';
 import '../document_completeness_provider.dart';
+import '../shipments_provider.dart';
 import 'bol_form_field_provider.dart';
 import 'form_field_picker_sheet.dart';
 import 'signature_provider.dart';
+import 'draw_signature_screen.dart';
+import 'type_signature_screen.dart';
+import 'type_value_screen.dart';
 import 'signature_creation_drawer.dart';
 import 'widgets/draggable_form_field_overlay.dart';
 import 'widgets/draggable_signature_overlay.dart';
 import 'widgets/draggable_date_overlay.dart';
 import 'widgets/document_preview.dart';
+import 'widgets/signature_renderer.dart';
 import 'widgets/signature_thumbnail.dart';
 
 class DocumentSigningScreen extends ConsumerStatefulWidget {
@@ -27,6 +32,7 @@ class DocumentSigningScreen extends ConsumerStatefulWidget {
     required this.totalPages,
     required this.signerRole,
     this.shipmentNumber,
+    this.pdfUrl,
   });
 
   final String bolId;
@@ -36,6 +42,10 @@ class DocumentSigningScreen extends ConsumerStatefulWidget {
 
   /// When set, driver can place shipment/BOL form fields on the document.
   final String? shipmentNumber;
+
+  /// Public URL of the uploaded BOL PDF. When non-null, the real document is
+  /// rendered; otherwise the synthetic placeholder is shown.
+  final String? pdfUrl;
 
   @override
   ConsumerState<DocumentSigningScreen> createState() =>
@@ -47,7 +57,18 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
   final _uuid = const Uuid();
   static const _darkSurface = Color(0xFF3D3D3D);
 
+  /// True while a sub-screen (Draw / TypeSignature / TypeValue) is on top.
+  /// On Flutter Web, HtmlElementView iframes stay in the DOM when a new route
+  /// is pushed and can cover Flutter canvas widgets (drawing area, previews).
+  /// We remove the DocumentPreview from the tree while the sub-screen is active
+  /// so the iframe is fully destroyed, then restore it when the user returns.
+  bool _subScreenActive = false;
+
   SignerRole get _role => widget.signerRole;
+
+  /// Composite key used to scope this BOL's signature state — ensures
+  /// signatures placed on one BOL never appear when signing a different BOL.
+  SignatureKey get _sigKey => (_role, widget.bolNumber);
 
   String get _roleLabel =>
       _role == SignerRole.driver ? 'Driver' : 'Consignee';
@@ -56,28 +77,74 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Shipment field flow: let users add data first; signature drawer is optional (Add).
-      if (widget.shipmentNumber != null) return;
-      final state = ref.read(signatureProvider(_role));
-      if (state.savedSignatures.isEmpty) {
-        _showSignatureCreationDrawer();
+      final state = ref.read(signatureProvider(_sigKey));
+
+      // Exception 1: signature already saved in palette — don't interrupt.
+      if (state.savedSignatures.isNotEmpty) return;
+
+      // Exception 2: driver has a placed signature but still has fields to
+      // complete — let them finish the data before revisiting the drawer.
+      if (_role == SignerRole.driver &&
+          state.hasAnyPlacements &&
+          widget.shipmentNumber != null) {
+        final all =
+            ref.read(documentCompletenessProvider)[widget.shipmentNumber!] ??
+                const [];
+        final applicable =
+            completenessItemsApplicableToBol(all, widget.bolNumber);
+        if (applicable.isNotEmpty) return;
       }
+
+      // All other cases: open the drawer immediately.
+      _showSignatureCreationDrawer();
     });
   }
 
   void _showSignatureCreationDrawer() {
-    showModalBottomSheet(
-      context: context,
+    // Capture the screen's context BEFORE showing the sheet.
+    // The drawer calls our callbacks AFTER it has already popped itself, so
+    // the navigation must happen from this stable outer context — never from
+    // the bottom sheet's own context (which is gone by then).
+    final outerContext = context;
+
+    void onSignatureCreated(SignatureData signature) {
+      ref.read(signatureProvider(_sigKey).notifier).addSavedSignature(signature);
+    }
+
+    void pushScreen(Widget screen) {
+      if (!mounted) return;
+      // Remove the PDF iframe from the DOM before the sub-screen renders.
+      // On Flutter Web, HtmlElementView elements sit above Flutter's canvas
+      // in z-order and will block the drawing canvas / font preview area.
+      //
+      // This runs synchronously in the same onTap handler chain as the
+      // drawer's Navigator.pop — Flutter batches pop + setState + push in
+      // one frame, matching the proven pattern from the original code.
+      setState(() => _subScreenActive = true);
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => screen))
+          .then((_) {
+        if (mounted) setState(() => _subScreenActive = false);
+      });
+    }
+
+    showModalBottomSheet<void>(
+      context: outerContext,
       backgroundColor: _darkSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (_) => SignatureCreationDrawer(
-        onSignatureCreated: (signature) {
-          ref
-              .read(signatureProvider(_role).notifier)
-              .addSavedSignature(signature);
-        },
+        onSignatureCreated: onSignatureCreated,
+        onDrawTapped: () => pushScreen(
+          DrawSignatureScreen(onSignatureCreated: onSignatureCreated),
+        ),
+        onTypeSignatureTapped: () => pushScreen(
+          TypeSignatureScreen(onSignatureCreated: onSignatureCreated),
+        ),
+        onTypeValueTapped: () => pushScreen(
+          TypeValueScreen(onValueCreated: onSignatureCreated),
+        ),
       ),
     );
   }
@@ -88,7 +155,7 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
       signature: signature,
       position: const Offset(100, 300),
     );
-    ref.read(signatureProvider(_role).notifier).placeSignature(
+    ref.read(signatureProvider(_sigKey).notifier).placeSignature(
         _currentPage, placed);
   }
 
@@ -98,7 +165,7 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
       date: DateTime.now(),
       position: const Offset(100, 400),
     );
-    ref.read(signatureProvider(_role).notifier).placeDateStamp(
+    ref.read(signatureProvider(_sigKey).notifier).placeDateStamp(
         _currentPage, stamp);
   }
 
@@ -119,7 +186,7 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
             onPressed: () {
               Navigator.pop(context);
               ref
-                  .read(signatureProvider(_role).notifier)
+                  .read(signatureProvider(_sigKey).notifier)
                   .applyToAllPages(_currentPage, widget.totalPages);
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
@@ -145,7 +212,7 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
   }
 
   void _confirmSigning() {
-    final state = ref.read(signatureProvider(_role));
+    final state = ref.read(signatureProvider(_sigKey));
     final hasSignatures = state.hasAnyPlacements;
     final hasPlacedFields = _hasPlacedFormFields();
 
@@ -153,7 +220,7 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            widget.shipmentNumber != null
+            widget.shipmentNumber != null && _role == SignerRole.driver
                 ? 'Add fields and/or a signature on the document, then tap the check.'
                 : 'Please add at least one signature.',
           ),
@@ -164,33 +231,71 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
     }
 
     if (hasSignatures) {
+      // ── 1. Update local in-memory state immediately (optimistic) ──
       final notifier = ref.read(bolSigningStateProvider.notifier);
       if (_role == SignerRole.driver) {
         notifier.markDriverSigned(widget.bolNumber);
       } else {
         notifier.markConsigneeSigned(widget.bolNumber);
       }
+
+      // ── 2. Capture everything needed BEFORE pop — widget is disposed after ──
+      final repo = ref.read(shipmentsRepositoryProvider);
+      final bolId = widget.bolId;       // UUID — uniquely identifies this BOL row
+      final bolNumber = widget.bolNumber; // human-readable label (for snackbar only)
+      final role = _role;
+
+      // Collect form-field values now, while the Riverpod scope is still live.
+      final formData = <String, String>{};
+      if (role == SignerRole.driver) {
+        final formState = ref.read(bolFormFieldProvider(bolNumber));
+        for (final entries in formState.pageFormValues.values) {
+          for (final v in entries) {
+            if (v.fieldKey != null && v.fieldKey!.isNotEmpty) {
+              formData[v.fieldKey!] = v.displayText;
+            }
+          }
+        }
+      }
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             hasPlacedFields
-                ? 'BOL ${widget.bolNumber} — data saved and $_roleLabel signed.'
-                : 'BOL ${widget.bolNumber} — $_roleLabel signed successfully!',
+                ? 'BOL $bolNumber — data saved and $_roleLabel signed.'
+                : 'BOL $bolNumber — $_roleLabel signed successfully!',
           ),
           backgroundColor: AppPalette.green500,
         ),
       );
+      context.pop(true);
+
+      // ── 3. Fire-and-forget writes after pop (widget scope is gone) ──
+      // Use bolId (UUID) so the UPDATE targets exactly one row — bol_number is
+      // not unique across shipments.
+      if (role == SignerRole.driver) {
+        repo.markBolDriverSigned(bolId).catchError((e) {
+          debugPrint('[eBOL] Failed to persist driver signature for $bolNumber: $e');
+        });
+        if (formData.isNotEmpty) {
+          repo.saveFormFieldData(bolId, formData).catchError((e) {
+            debugPrint('[eBOL] Failed to persist form field data for $bolNumber: $e');
+          });
+        }
+      } else {
+        repo.markBolConsigneeSigned(bolId).catchError((e) {
+          debugPrint('[eBOL] Failed to persist consignee signature for $bolNumber: $e');
+        });
+      }
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Document data saved for ${widget.bolNumber}.',
-          ),
+          content: Text('Document data saved for ${widget.bolNumber}.'),
           backgroundColor: AppPalette.green500,
         ),
       );
+      context.pop(true);
     }
-    context.pop(true);
   }
 
   void _openFieldPicker() {
@@ -212,6 +317,7 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
                 displayText: displayText,
                 position: const Offset(72, 220),
                 label: item.title,
+                fieldKey: item.fieldKey,
               ),
             );
         ref.read(documentCompletenessProvider.notifier).removeItem(sn, item.id);
@@ -222,7 +328,7 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(signatureProvider(_role));
+    final state = ref.watch(signatureProvider(_sigKey));
     final pageSigs = state.signaturesForPage(_currentPage);
     final pageStamps = state.dateStampsForPage(_currentPage);
 
@@ -259,7 +365,7 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
               ),
             ),
             Text(
-              widget.shipmentNumber != null
+              widget.shipmentNumber != null && _role == SignerRole.driver
                   ? 'Fields & $_roleLabel signature'
                   : '$_roleLabel Signature',
               style: const TextStyle(
@@ -287,7 +393,9 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
       ),
       body: Column(
         children: [
-          if (widget.shipmentNumber != null && pendingFields > 0)
+          if (widget.shipmentNumber != null &&
+              pendingFields > 0 &&
+              _role == SignerRole.driver)
             Material(
               color: const Color(0xFF1E3A5F),
               child: InkWell(
@@ -322,10 +430,50 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
           Expanded(
             child: Stack(
               children: [
-                DocumentPreview(
-                  pageNumber: _currentPage,
-                  totalPages: widget.totalPages,
-                ),
+                // On Flutter Web, HtmlElementView iframes persist in the DOM
+                // even when a new route is on top and their z-index beats the
+                // Flutter canvas.  We conditionally remove the widget entirely
+                // (not just hide it) while a sub-screen is active so the iframe
+                // is fully destroyed and cannot interfere with drawing/previews.
+                if (!_subScreenActive)
+                  DocumentPreview(
+                    pageNumber: _currentPage,
+                    totalPages: widget.totalPages,
+                    pdfUrl: widget.pdfUrl,
+                  )
+                else
+                  const Positioned.fill(
+                    child: ColoredBox(color: _darkSurface),
+                  ),
+                // ── Read-only driver signature layer for consignee ──
+                // Driver's placed signatures are shown as static, non-interactive
+                // overlays so the consignee can see them before signing.
+                // NOTE: DraggableSignatureOverlay returns Positioned as its root,
+                // so we cannot wrap it in IgnorePointer (that breaks the
+                // Stack→Positioned ancestry). Render a minimal static overlay instead.
+                if (_role == SignerRole.consignee)
+                  ...ref
+                      .watch(signatureProvider((SignerRole.driver, widget.bolNumber)))
+                      .signaturesForPage(_currentPage)
+                      .map(
+                        (placed) => Positioned(
+                          key: ValueKey('driver_ro_${placed.id}'),
+                          left: placed.position.dx,
+                          top: placed.position.dy,
+                          child: IgnorePointer(
+                            child: Transform.rotate(
+                              angle: placed.rotation,
+                              child: SizedBox(
+                                width: placed.size.width * placed.scale,
+                                height: placed.size.height * placed.scale,
+                                child: SignatureRenderer(
+                                  signature: placed.signature,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                 ...pageForm.map(
                   (placed) => DraggableFormFieldOverlay(
                     key: ValueKey(placed.id),
@@ -359,19 +507,19 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
                     placedSignature: placed,
                     onPositionChanged: (newPos) {
                       ref
-                          .read(signatureProvider(_role).notifier)
+                          .read(signatureProvider(_sigKey).notifier)
                           .updateSignaturePosition(
                               _currentPage, placed.id, newPos);
                     },
                     onTransformChanged: (scale, rotation) {
                       ref
-                          .read(signatureProvider(_role).notifier)
+                          .read(signatureProvider(_sigKey).notifier)
                           .updateSignatureTransform(
                               _currentPage, placed.id, scale, rotation);
                     },
                     onDelete: () {
                       ref
-                          .read(signatureProvider(_role).notifier)
+                          .read(signatureProvider(_sigKey).notifier)
                           .removePlacedSignature(_currentPage, placed.id);
                     },
                   ),
@@ -382,13 +530,13 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
                     placedStamp: stamp,
                     onPositionChanged: (newPos) {
                       ref
-                          .read(signatureProvider(_role).notifier)
+                          .read(signatureProvider(_sigKey).notifier)
                           .updateDateStampPosition(
                               _currentPage, stamp.id, newPos);
                     },
                     onDelete: () {
                       ref
-                          .read(signatureProvider(_role).notifier)
+                          .read(signatureProvider(_sigKey).notifier)
                           .removeDateStamp(_currentPage, stamp.id);
                     },
                   ),
@@ -451,7 +599,8 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
         child: Row(
           children: [
             _buildAddButton(),
-            if (widget.shipmentNumber != null) ...[
+            if (widget.shipmentNumber != null &&
+                _role == SignerRole.driver) ...[
               const SizedBox(width: 8),
               _buildFieldsButton(),
             ],

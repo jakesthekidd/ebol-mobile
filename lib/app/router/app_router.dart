@@ -53,14 +53,35 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.documentSigning,
         name: 'document-signing',
         builder: (context, state) {
-          final bolId = state.pathParameters['bolId'] ?? '';
           final extra = state.extra as Map<String, dynamic>?;
+          // bolId (UUID) is passed in extra; the path parameter is the
+          // human-readable bolNumber used only for URL display.
+          final bolId = (extra?['bolId'] as String?) ??
+              state.pathParameters['bolId'] ??
+              '';
+          final bolNumber = (extra?['bolNumber'] as String?) ??
+              state.pathParameters['bolId'] ??
+              '';
+          // signerRole may arrive as a SignerRole enum or as a raw String
+          // (e.g. "driver" / "consignee") depending on how go_router
+          // serialises the extra map — normalise both cases.
+          SignerRole _parseSignerRole(dynamic value) {
+            if (value is SignerRole) return value;
+            if (value is String) {
+              return value == 'consignee'
+                  ? SignerRole.consignee
+                  : SignerRole.driver;
+            }
+            return SignerRole.driver;
+          }
+
           return DocumentSigningScreen(
             bolId: bolId,
-            bolNumber: extra?['bolNumber'] ?? bolId,
+            bolNumber: bolNumber,
             totalPages: extra?['totalPages'] ?? 1,
-            signerRole: extra?['signerRole'] ?? SignerRole.driver,
+            signerRole: _parseSignerRole(extra?['signerRole']),
             shipmentNumber: extra?['shipmentNumber'] as String?,
+            pdfUrl: extra?['pdfUrl'] as String?,
           );
         },
       ),

@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../app/router/app_router.dart';
 import '../../../../app/theme/app_colors.dart';
-import '../../data/mock_find_data.dart' show kShipmentSearchMinPrefixLength, searchShipments;
+import '../../data/mock_find_data.dart' show kShipmentSearchMinPrefixLength;
 import '../../domain/shipment_model.dart';
 import '../../domain/shipper_model.dart';
+import 'find_providers.dart';
 
-class ShipperBottomSheet extends StatefulWidget {
+class ShipperBottomSheet extends ConsumerStatefulWidget {
   const ShipperBottomSheet({
     super.key,
     required this.shipper,
@@ -19,18 +21,18 @@ class ShipperBottomSheet extends StatefulWidget {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      isDismissible: true,
       backgroundColor: Colors.transparent,
       builder: (context) => ShipperBottomSheet(shipper: shipper),
     );
   }
 
   @override
-  State<ShipperBottomSheet> createState() => _ShipperBottomSheetState();
+  ConsumerState<ShipperBottomSheet> createState() => _ShipperBottomSheetState();
 }
 
-class _ShipperBottomSheetState extends State<ShipperBottomSheet> {
+class _ShipperBottomSheetState extends ConsumerState<ShipperBottomSheet> {
   final _searchController = TextEditingController();
-  List<Shipment> _filteredShipments = [];
 
   @override
   void initState() {
@@ -45,17 +47,22 @@ class _ShipperBottomSheetState extends State<ShipperBottomSheet> {
   }
 
   void _onSearchChanged() {
-    setState(() {
-      _filteredShipments = searchShipments(widget.shipper, _searchController.text);
-    });
+    ref
+        .read(shipmentSearchProvider(widget.shipper.id).notifier)
+        .search(widget.shipper.id, _searchController.text.trim());
   }
 
   @override
   Widget build(BuildContext context) {
+    // Pad for the software keyboard so the sheet never gets clipped when the
+    // text field is focused.
+    final keyboardPadding = MediaQuery.of(context).viewInsets.bottom;
+
     return DraggableScrollableSheet(
-      initialChildSize: 0.5,
-      minChildSize: 0.3,
-      maxChildSize: 0.85,
+      initialChildSize: 0.55,
+      minChildSize: 0.35,
+      maxChildSize: 0.92,
+      expand: false,
       builder: (context, scrollController) {
         return Container(
           decoration: const BoxDecoration(
@@ -71,6 +78,7 @@ class _ShipperBottomSheetState extends State<ShipperBottomSheet> {
               Expanded(
                 child: _buildShipmentList(scrollController),
               ),
+              SizedBox(height: keyboardPadding),
             ],
           ),
         );
@@ -145,9 +153,10 @@ class _ShipperBottomSheetState extends State<ShipperBottomSheet> {
           const SizedBox(height: 8),
           TextField(
             controller: _searchController,
-            keyboardType: TextInputType.number,
+            keyboardType: TextInputType.visiblePassword,
+            autocorrect: false,
             decoration: InputDecoration(
-              hintText: 'Enter first six digits of shipment ID',
+              hintText: 'Enter shipment ID  (e.g. SHIP-1001)',
               hintStyle: const TextStyle(
                 color: Color(0xFFAAAAAA),
                 fontSize: 14,
@@ -181,8 +190,49 @@ class _ShipperBottomSheetState extends State<ShipperBottomSheet> {
   }
 
   Widget _buildShipmentList(ScrollController scrollController) {
-    if (_filteredShipments.isEmpty) {
-      final query = _searchController.text.trim();
+    final searchState = ref.watch(shipmentSearchProvider(widget.shipper.id));
+    final query = _searchController.text.trim();
+
+    if (searchState.isLoading) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
+    if (searchState.error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.cloud_off, size: 48, color: Colors.grey[400]),
+              const SizedBox(height: 16),
+              Text(
+                'Could not reach the server',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Colors.grey[600],
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Check your connection and try again.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey[500], fontSize: 14),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (searchState.results.isEmpty) {
       final String title;
       final String subtitle;
       final IconData icon;
@@ -191,8 +241,8 @@ class _ShipperBottomSheetState extends State<ShipperBottomSheet> {
         icon = Icons.search;
         title = 'Search required';
         subtitle =
-            'Enter at least $kShipmentSearchMinPrefixLength digits of your shipment ID. '
-            'Shipments are not listed until you search.';
+            'Type at least $kShipmentSearchMinPrefixLength characters of your shipment ID — '
+            'numbers and letters are both supported.';
       } else {
         icon = Icons.search_off;
         title = 'No shipments found';
@@ -201,15 +251,11 @@ class _ShipperBottomSheetState extends State<ShipperBottomSheet> {
 
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(32),
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                icon,
-                size: 48,
-                color: Colors.grey[400],
-              ),
+              Icon(icon, size: 48, color: Colors.grey[400]),
               const SizedBox(height: 16),
               Text(
                 title,
@@ -224,10 +270,7 @@ class _ShipperBottomSheetState extends State<ShipperBottomSheet> {
               Text(
                 subtitle,
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.grey[500],
-                  fontSize: 14,
-                ),
+                style: TextStyle(color: Colors.grey[500], fontSize: 14),
               ),
             ],
           ),
@@ -238,13 +281,14 @@ class _ShipperBottomSheetState extends State<ShipperBottomSheet> {
     return ListView.builder(
       controller: scrollController,
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      itemCount: _filteredShipments.length,
+      itemCount: searchState.results.length,
       itemBuilder: (context, index) {
+        final shipment = searchState.results[index];
         return _ShipmentSearchResultCard(
-          shipment: _filteredShipments[index],
+          shipment: shipment,
           onTap: () {
             Navigator.of(context).pop();
-            context.push(AppRoutes.claimShipmentPath(_filteredShipments[index].id));
+            context.push(AppRoutes.claimShipmentPath(shipment.id));
           },
         );
       },

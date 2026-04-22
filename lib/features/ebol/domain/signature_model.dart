@@ -1,6 +1,6 @@
 import 'dart:ui' show Offset, Size;
 
-enum SignatureType { drawn, typed }
+enum SignatureType { drawn, typed, typedValue }
 
 class SignatureData {
   const SignatureData({
@@ -8,19 +8,22 @@ class SignatureData {
     required this.type,
     required this.createdAt,
     this.typedName,
+    this.typedValue,
     this.strokes = const [],
   });
 
   final String id;
   final SignatureType type;
+  /// For [SignatureType.typed]: the signer's name rendered in script font.
   final String? typedName;
+  /// For [SignatureType.typedValue]: a freeform text value placed on the document.
+  final String? typedValue;
   final List<List<Offset>> strokes;
   final DateTime createdAt;
 
   String get displayName {
-    if (type == SignatureType.typed && typedName != null) {
-      return typedName!;
-    }
+    if (type == SignatureType.typed && typedName != null) return typedName!;
+    if (type == SignatureType.typedValue && typedValue != null) return typedValue!;
     return 'Signature';
   }
 }

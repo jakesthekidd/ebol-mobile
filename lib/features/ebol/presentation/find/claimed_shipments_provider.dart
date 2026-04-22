@@ -18,6 +18,8 @@ class ClaimedShipmentsNotifier extends StateNotifier<List<Shipment>> {
   bool isShipmentClaimed(String shipmentId) {
     return state.any((s) => s.id == shipmentId);
   }
+
+  void reset() => state = [];
 }
 
 final claimedShipmentsProvider =

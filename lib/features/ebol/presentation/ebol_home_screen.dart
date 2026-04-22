@@ -7,99 +7,17 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/router/app_router.dart';
 import '../../../app/theme/app_colors.dart';
+import '../domain/shipment_model.dart';
 import 'bol_signing_state_provider.dart';
 import 'document_completeness_provider.dart';
 import 'widgets/document_completeness_chip.dart';
+import 'completed_shipments_provider.dart';
 import 'find/claimed_shipments_provider.dart';
 import 'find/find_map_widget.dart';
+import 'find/request_ebol_sheet.dart';
 import 'find/shipper_bottom_sheet.dart';
+import 'shipments_provider.dart';
 import 'widgets/ebol_module_shell.dart';
-
-// ─── Mock data ────────────────────────────────────────────────────────────────
-
-class _BolInitialState {
-  const _BolInitialState({
-    required this.bolNumber,
-    required this.driverSigned,
-    required this.consigneeSigned,
-  });
-
-  final String bolNumber;
-  final bool driverSigned;
-  final bool consigneeSigned;
-}
-
-const _kActiveShipments = [
-  _ShipmentData(
-    shipmentNumber: '12345678',
-    pickupLocation: 'UNITETEST',
-    bolCount: 3,
-    stopsCount: 2,
-    pagesCount: 5,
-    bols: [
-      _BolInitialState(bolNumber: 'BOL-2024-001', driverSigned: false, consigneeSigned: false),
-      _BolInitialState(bolNumber: 'BOL-2024-002', driverSigned: true, consigneeSigned: false),
-      _BolInitialState(bolNumber: 'BOL-2024-003', driverSigned: true, consigneeSigned: true),
-    ],
-  ),
-  _ShipmentData(
-    shipmentNumber: '87654321',
-    pickupLocation: 'CHICAGO DIST',
-    bolCount: 2,
-    stopsCount: 4,
-    pagesCount: 8,
-    bols: [
-      _BolInitialState(bolNumber: 'CHI-2024-001', driverSigned: true, consigneeSigned: true),
-      _BolInitialState(bolNumber: 'CHI-2024-002', driverSigned: true, consigneeSigned: false),
-    ],
-  ),
-];
-
-const _kRecentShipments = [
-  _ShipmentData(
-    shipmentNumber: '55512399',
-    pickupLocation: 'DETROIT HUB',
-    bolCount: 4,
-    stopsCount: 3,
-    pagesCount: 12,
-    bols: [
-      _BolInitialState(bolNumber: 'DET-2024-001', driverSigned: true, consigneeSigned: true),
-      _BolInitialState(bolNumber: 'DET-2024-002', driverSigned: true, consigneeSigned: true),
-      _BolInitialState(bolNumber: 'DET-2024-003', driverSigned: true, consigneeSigned: true),
-      _BolInitialState(bolNumber: 'DET-2024-004', driverSigned: true, consigneeSigned: true),
-    ],
-  ),
-  _ShipmentData(
-    shipmentNumber: '99887766',
-    pickupLocation: 'MEMPHIS YARD',
-    bolCount: 1,
-    stopsCount: 1,
-    pagesCount: 3,
-    bols: [
-      _BolInitialState(bolNumber: 'MEM-2024-001', driverSigned: true, consigneeSigned: true),
-    ],
-  ),
-];
-
-// ─── Data classes ─────────────────────────────────────────────────────────────
-
-class _ShipmentData {
-  const _ShipmentData({
-    required this.shipmentNumber,
-    required this.pickupLocation,
-    required this.bolCount,
-    required this.stopsCount,
-    required this.pagesCount,
-    required this.bols,
-  });
-
-  final String shipmentNumber;
-  final String pickupLocation;
-  final int bolCount;
-  final int stopsCount;
-  final int pagesCount;
-  final List<_BolInitialState> bols;
-}
 
 // ─── Screen ──────────────────────────────────────────────────────────────────
 
@@ -121,19 +39,15 @@ class _EbolHomeScreenState extends ConsumerState<EbolHomeScreen>
     _tabController.addListener(() => setState(() {}));
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final notifier = ref.read(bolSigningStateProvider.notifier);
-      for (final shipment in [..._kActiveShipments, ..._kRecentShipments]) {
-        for (final bol in shipment.bols) {
-          notifier.initFromMock(
-            bol.bolNumber,
-            driverSigned: bol.driverSigned,
-            consigneeSigned: bol.consigneeSigned,
-          );
-        }
-      }
       seedDocumentCompletenessDemo(
         ref.read(documentCompletenessProvider.notifier),
       );
+      // Jump to tab requested by another screen (e.g. consignee success sheet).
+      final requestedTab = ref.read(ebolInitialTabProvider);
+      if (requestedTab != 0) {
+        _tabController.animateTo(requestedTab);
+        ref.read(ebolInitialTabProvider.notifier).state = 0;
+      }
     });
   }
 
@@ -181,29 +95,84 @@ class _EbolHomeScreenState extends ConsumerState<EbolHomeScreen>
 
 // ─── Header ───────────────────────────────────────────────────────────────────
 
-class _EbolHeader extends StatelessWidget {
+class _EbolHeader extends ConsumerWidget {
   const _EbolHeader();
 
+  void _showDemoResetDialog(BuildContext context, WidgetRef ref) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset Demo'),
+        content: const Text(
+          'Clear all claimed shipments and signing state so the demo can be run again from scratch?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              ref.read(claimedShipmentsProvider.notifier).reset();
+              ref.read(completedShipmentIdsProvider.notifier).reset();
+              ref.read(bolSigningStateProvider.notifier).reset();
+              ref.invalidate(activeShipmentsProvider);
+              ref.invalidate(recentShipmentsProvider);
+              // Reset demo shipment in DB so claim flow can run again.
+              ref
+                  .read(shipmentsRepositoryProvider)
+                  .resetShipmentBolsForDemo('12345678')
+                  .catchError((_) {});
+              Navigator.pop(ctx);
+            },
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 20, 16, 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.07),
+            offset: const Offset(0, 1),
+            blurRadius: 12,
+          ),
+        ],
+      ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          SvgPicture.asset(
-            'assets/images/ebol_logo.svg',
-            height: 40,
+          GestureDetector(
+            onLongPress: () => _showDemoResetDialog(context, ref),
+            child: SvgPicture.asset(
+              'assets/images/ebol_logo.svg',
+              height: 44,
+            ),
           ),
           const Spacer(),
           CupertinoButton(
             padding: EdgeInsets.zero,
             minimumSize: const Size(44, 44),
             onPressed: () {},
-            child: const Icon(
-              CupertinoIcons.bell,
-              color: AppColors.primary,
-              size: 26,
+            child: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: AppColors.backgroundLight,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                CupertinoIcons.bell,
+                color: AppColors.primary,
+                size: 20,
+              ),
             ),
           ),
         ],
@@ -223,56 +192,97 @@ class _SegmentedTabBar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onTabSelected;
 
-  static Widget _segLabel(String text) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.08,
-        ),
-      ),
-    );
-  }
+  static const _tabs = ['Active', 'Find', 'Recents'];
 
   @override
   Widget build(BuildContext context) {
-    final fill = CupertinoColors.tertiarySystemFill.resolveFrom(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: CupertinoSlidingSegmentedControl<int>(
-        groupValue: selectedIndex,
-        backgroundColor: fill,
-        thumbColor: CupertinoColors.white,
-        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
-        onValueChanged: (value) {
-          if (value != null) onTabSelected(value);
-        },
-        children: {
-          0: Semantics(
-            label: 'Active',
-            selected: selectedIndex == 0,
-            button: true,
-            child: _segLabel('Active'),
+      child: Container(
+        height: 46,
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: AppColors.borderLight,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: Colors.black.withOpacity(0.07),
+            width: 1,
           ),
-          1: Semantics(
-            label: 'Find',
-            selected: selectedIndex == 1,
-            button: true,
-            child: _segLabel('Find'),
-          ),
-          2: Semantics(
-            label: 'Recents',
-            selected: selectedIndex == 2,
-            button: true,
-            child: _segLabel('Recents'),
-          ),
-        },
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Guard: LayoutBuilder can receive unbounded width during the first
+            // layout pass on web; clamp so AnimatedPositioned never gets infinity.
+            final availableWidth = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : MediaQuery.of(context).size.width - 32; // 16px padding each side
+            final pillWidth = availableWidth / _tabs.length;
+            return Stack(
+              children: [
+                // Animated sliding pill
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeInOut,
+                  left: pillWidth * selectedIndex,
+                  top: 0,
+                  bottom: 0,
+                  width: pillWidth,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.10),
+                          blurRadius: 10,
+                          offset: const Offset(0, 2),
+                        ),
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.04),
+                          blurRadius: 3,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                // Tab labels (sit above the pill)
+                Row(
+                  children: List.generate(_tabs.length, (i) {
+                    final isSelected = i == selectedIndex;
+                    return Expanded(
+                      child: GestureDetector(
+                        onTap: () => onTabSelected(i),
+                        behavior: HitTestBehavior.opaque,
+                        child: Semantics(
+                          label: _tabs[i],
+                          selected: isSelected,
+                          button: true,
+                          child: Center(
+                            child: AnimatedDefaultTextStyle(
+                              duration: const Duration(milliseconds: 220),
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: isSelected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: isSelected
+                                    ? AppColors.textPrimaryLight
+                                    : AppColors.textSecondaryLight,
+                                letterSpacing: -0.1,
+                              ),
+                              child: Text(_tabs[i]),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -286,22 +296,33 @@ class _ActiveTabContent extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final claimedShipments = ref.watch(claimedShipmentsProvider);
-    
-    final allShipments = [
-      ...claimedShipments.map((s) => _ShipmentData(
-        shipmentNumber: s.shipmentNumber,
-        pickupLocation: s.pickupLocation,
-        bolCount: s.bolCount,
-        stopsCount: s.stopsCount,
-        pagesCount: s.pagesCount,
-        bols: s.bols.map((bol) => _BolInitialState(
-          bolNumber: bol.bolNumber,
-          driverSigned: bol.driverSigned,
-          consigneeSigned: bol.consigneeSigned,
-        )).toList(),
-      )),
-      ..._kActiveShipments,
-    ];
+    final completedIds = ref.watch(completedShipmentIdsProvider);
+    final liveShipments = ref.watch(activeShipmentsProvider).valueOrNull ?? [];
+    final signingStates = ref.watch(bolSigningStateProvider);
+
+    // Only surface DB-sourced in_transit shipments if the driver has
+    // at least one claimed/signed BOL on that shipment.
+    final filteredLive = liveShipments.where((s) => s.bols.any((b) {
+      final st = signingStates[b.bolNumber] ??
+          BolSigningStatus(
+              driverSigned: b.driverSigned, consigneeSigned: b.consigneeSigned);
+      return st.isActive;
+    }));
+
+    final seen = <String>{};
+    final allShipments = [...claimedShipments, ...filteredLive]
+        .where((s) => seen.add(s.id))
+        .where((s) => !completedIds.contains(s.shipmentNumber))
+        // Bug Fix 1: hide shipments where every BOL has been fully signed by
+        // both driver AND consignee — they belong in Recents, not Active.
+        .where((s) => !s.bols.every((b) {
+              final st = signingStates[b.bolNumber] ??
+                  BolSigningStatus(
+                      driverSigned: b.driverSigned,
+                      consigneeSigned: b.consigneeSigned);
+              return st.driverSigned && st.consigneeSigned;
+            }))
+        .toList();
 
     if (allShipments.isEmpty) {
       return Center(
@@ -382,23 +403,27 @@ class _RequestEbolButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       width: double.infinity,
-      child: ElevatedButton.icon(
-        onPressed: () {},
+      child: ElevatedButton(
+        onPressed: () => RequestEbolSheet.show(context),
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.primary,
-          foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(vertical: 14),
+          backgroundColor: const Color(0xFF0E2E4B),
+          foregroundColor: const Color(0xFFE9F1F8),
+          padding: const EdgeInsets.symmetric(vertical: 13),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(4),
           ),
+          elevation: 0,
         ),
-        icon: const Icon(Icons.lock_outline, size: 18),
-        label: const Text(
-          'Request eBOL',
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Text(
+              'Request eBOL',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+            ),
+            SizedBox(width: 8),
+            Icon(Icons.mark_email_unread_outlined, size: 16),
+          ],
         ),
       ),
     );
@@ -407,19 +432,31 @@ class _RequestEbolButton extends StatelessWidget {
 
 // ─── Recents Tab Content ──────────────────────────────────────────────────────
 
-class _RecentsTabContent extends StatelessWidget {
+class _RecentsTabContent extends ConsumerWidget {
   const _RecentsTabContent();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final claimedShipments = ref.watch(claimedShipmentsProvider);
+    final completedIds = ref.watch(completedShipmentIdsProvider);
+    final liveRecent = ref.watch(recentShipmentsProvider).valueOrNull ?? [];
+
+    final completedClaimed = claimedShipments
+        .where((s) => completedIds.contains(s.shipmentNumber));
+
+    final seen = <String>{};
+    final allRecents = [...completedClaimed, ...liveRecent]
+        .where((s) => seen.add(s.id))
+        .toList();
+
     return ListView.builder(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      itemCount: _kRecentShipments.length,
+      itemCount: allRecents.length,
       itemBuilder: (context, index) {
         return Padding(
           padding: const EdgeInsets.only(bottom: 16),
           child: _ShipmentCard(
-            shipment: _kRecentShipments[index],
+            shipment: allRecents[index],
             variant: _ShipmentCardVariant.recent,
           ),
         );
@@ -438,7 +475,7 @@ class _ShipmentCard extends StatelessWidget {
     this.variant = _ShipmentCardVariant.active,
   });
 
-  final _ShipmentData shipment;
+  final Shipment shipment;
   final _ShipmentCardVariant variant;
 
   @override
@@ -473,7 +510,7 @@ class _ShipmentCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _CardHeader(shipment: shipment, variant: variant),
-              _CardBody(shipment: shipment),
+              _CardBody(shipment: shipment, variant: variant),
               _CardFooter(shipment: shipment, variant: variant),
             ],
           ),
@@ -489,7 +526,7 @@ class _CardHeader extends ConsumerWidget {
     this.variant = _ShipmentCardVariant.active,
   });
 
-  final _ShipmentData shipment;
+  final Shipment shipment;
   final _ShipmentCardVariant variant;
 
   @override
@@ -566,13 +603,27 @@ class _CardHeader extends ConsumerWidget {
   }
 }
 
-class _CardBody extends StatelessWidget {
-  const _CardBody({required this.shipment});
+class _CardBody extends ConsumerWidget {
+  const _CardBody({required this.shipment, this.variant = _ShipmentCardVariant.active});
 
-  final _ShipmentData shipment;
+  final Shipment shipment;
+  final _ShipmentCardVariant variant;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final signingStates = ref.watch(bolSigningStateProvider);
+    final isActive = variant == _ShipmentCardVariant.active;
+
+    final claimedCount = isActive
+        ? shipment.bols.where((b) {
+            final st = signingStates[b.bolNumber] ??
+                BolSigningStatus(
+                    driverSigned: b.driverSigned,
+                    consigneeSigned: b.consigneeSigned);
+            return st.isActive;
+          }).length
+        : shipment.bolCount;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       child: Column(
@@ -608,7 +659,9 @@ class _CardBody extends StatelessWidget {
           Row(
             children: [
               _StatChip(
-                label: '${shipment.bolCount} BOLs',
+                label: isActive
+                    ? '$claimedCount/${shipment.bolCount} BOLs'
+                    : '${shipment.bolCount} BOLs',
                 icon: Icons.description_outlined,
               ),
               const SizedBox(width: 8),
@@ -675,18 +728,32 @@ class _CardFooter extends ConsumerWidget {
     this.variant = _ShipmentCardVariant.active,
   });
 
-  final _ShipmentData shipment;
+  final Shipment shipment;
   final _ShipmentCardVariant variant;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final signingStates = ref.watch(bolSigningStateProvider);
-    final total = shipment.bols.length;
+    final isRecent = variant == _ShipmentCardVariant.recent;
+
+    // In the Active tab, scope progress to claimed/signed BOLs only so the
+    // denominator reflects what this driver is responsible for.
+    final relevantBols = isRecent
+        ? shipment.bols
+        : shipment.bols.where((b) {
+            final st = signingStates[b.bolNumber] ??
+                BolSigningStatus(
+                    driverSigned: b.driverSigned,
+                    consigneeSigned: b.consigneeSigned);
+            return st.isActive;
+          }).toList();
+
+    final total = relevantBols.isEmpty ? shipment.bols.length : relevantBols.length;
 
     int driverSigned = 0;
     int consigneeSigned = 0;
 
-    for (final bol in shipment.bols) {
+    for (final bol in relevantBols.isEmpty ? shipment.bols : relevantBols) {
       final status = signingStates[bol.bolNumber] ??
           BolSigningStatus(
             driverSigned: bol.driverSigned,
@@ -696,7 +763,17 @@ class _CardFooter extends ConsumerWidget {
       if (status.consigneeSigned) consigneeSigned++;
     }
 
-    final isRecent = variant == _ShipmentCardVariant.recent;
+    // Unclaimed count for the escape hatch (active variant only).
+    final unclaimedCount = isRecent
+        ? 0
+        : shipment.bols.where((b) {
+            final st = signingStates[b.bolNumber] ??
+                BolSigningStatus(
+                    driverSigned: b.driverSigned,
+                    consigneeSigned: b.consigneeSigned);
+            return !st.isActive;
+          }).length;
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -724,6 +801,33 @@ class _CardFooter extends ConsumerWidget {
             totalCount: total,
             muted: isRecent,
           ),
+          // ── Escape hatch ─────────────────────────────────────────────
+          if (unclaimedCount > 0) ...[
+            const SizedBox(height: 14),
+            GestureDetector(
+              onTap: () =>
+                  context.push(AppRoutes.claimShipmentPath(shipment.id)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.add_circle_outline,
+                    size: 13,
+                    color: const Color(0xFF94A3B8),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '$unclaimedCount unclaimed BOL${unclaimedCount > 1 ? 's' : ''} · Claim more',
+                    style: const TextStyle(
+                      color: Color(0xFF94A3B8),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

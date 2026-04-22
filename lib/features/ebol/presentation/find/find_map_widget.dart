@@ -2,13 +2,15 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../data/mock_find_data.dart';
 import '../../domain/shipper_model.dart';
+import 'find_providers.dart';
 
-class FindMapWidget extends StatelessWidget {
+class FindMapWidget extends ConsumerWidget {
   const FindMapWidget({
     super.key,
     required this.onShipperSelected,
@@ -17,7 +19,16 @@ class FindMapWidget extends StatelessWidget {
   final void Function(Shipper shipper) onShipperSelected;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final locationsAsync = ref.watch(locationsProvider);
+
+    // Use live locations when available; fall back to mock while DB is empty.
+    final shippers = locationsAsync.when(
+      data: (live) => live.isNotEmpty ? live : kMockShippers,
+      loading: () => kMockShippers,
+      error: (_, __) => kMockShippers,
+    );
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: FlutterMap(
@@ -35,7 +46,7 @@ class FindMapWidget extends StatelessWidget {
           MarkerLayer(
             markers: [
               _buildUserMarker(),
-              ...kMockShippers.map((shipper) => _buildShipperMarker(shipper)),
+              ...shippers.map((shipper) => _buildShipperMarker(shipper)),
             ],
           ),
         ],
@@ -77,7 +88,7 @@ class FindMapWidget extends StatelessWidget {
     return Marker(
       point: LatLng(shipper.latitude, shipper.longitude),
       width: 160,
-      height: 56,
+      height: 72,
       alignment: Alignment.topCenter,
       child: Semantics(
         button: true,
@@ -98,13 +109,13 @@ class FindMapWidget extends StatelessWidget {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     decoration: BoxDecoration(
-                      color: AppColors.primary,
-                      borderRadius: BorderRadius.circular(4),
+                      color: AppColors.primary.withValues(alpha: 0.82),
+                      borderRadius: BorderRadius.circular(6),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.2),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
+                          color: Colors.black.withValues(alpha: 0.18),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
                         ),
                       ],
                     ),
@@ -112,8 +123,9 @@ class FindMapWidget extends StatelessWidget {
                       shipper.name,
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.2,
                       ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
