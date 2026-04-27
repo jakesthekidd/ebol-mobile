@@ -1,7 +1,10 @@
+import 'dart:ui' show Size;
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../domain/shipment_detail_model.dart';
 import '../domain/shipment_model.dart';
+import '../domain/signature_model.dart';
 
 /// Repository for fetching shipment lists and detail from Supabase.
 class ShipmentsRepository {
@@ -248,17 +251,84 @@ class ShipmentsRepository {
     }
   }
 
-  /// Persists driver-placed form field values (seal number, arrival time,
-  /// package weight) to bols.form_data as a JSON object so the shipper portal
-  /// can display them without relying on Flutter in-memory state.
+  /// Persists driver-placed form field values + their positions (page,
+  /// x_pct, y_pct, width_pct, height_pct, rotation) to bols.form_data as a
+  /// jsonb object so the web portal can render them as overlays at the
+  /// correct location.
+  ///
+  /// [formData] keys are field identifiers (e.g. seal_number, arrival_time);
+  /// values are nested objects: `{value, label, page, x_pct, y_pct, ...}`.
+  /// Date stamps are folded in with synthetic keys prefixed with
+  /// `__date_stamp_` and an `is_date_stamp: true` flag.
   Future<void> saveFormFieldData(
     String bolId,
-    Map<String, String> formData,
+    Map<String, dynamic> formData,
   ) async {
     await _client
         .from('bols')
         .update({'form_data': formData})
         .eq('id', bolId);
+  }
+
+  /// Persists the user-placed signatures for one (bol_id, signer_role) pair.
+  ///
+  /// [signerRole] must be 'driver' or 'consignee'.
+  /// Replaces any prior rows for the same (bol, role) so re-signing is
+  /// idempotent. Coordinates are normalised to percentages of [viewportSize]
+  /// so the web portal can render them at any iframe dimension.
+  Future<void> saveSignaturePlacements({
+    required String bolId,
+    required String signerRole,
+    required Map<int, List<PlacedSignature>> pageSignatures,
+    required Size viewportSize,
+    String? signerName,
+  }) async {
+    final now = DateTime.now().toIso8601String();
+
+    // Wipe prior placements for this signer so re-signing replaces, not stacks.
+    await _client
+        .from('signatures')
+        .delete()
+        .eq('bol_id', bolId)
+        .eq('signer_role', signerRole);
+
+    if (pageSignatures.isEmpty) return;
+
+    final rows = <Map<String, dynamic>>[];
+    pageSignatures.forEach((page, placements) {
+      for (final p in placements) {
+        final renderedW = p.size.width * p.scale;
+        final renderedH = p.size.height * p.scale;
+        final row = <String, dynamic>{
+          'bol_id': bolId,
+          'signer_role': signerRole,
+          'signer_type': signerRole,
+          'signer_name': signerName,
+          'page_number': page,
+          'x_pct': (p.position.dx / viewportSize.width) * 100.0,
+          'y_pct': (p.position.dy / viewportSize.height) * 100.0,
+          'width_pct': (renderedW / viewportSize.width) * 100.0,
+          'height_pct': (renderedH / viewportSize.height) * 100.0,
+          'signed_at': now,
+        };
+        switch (p.signature.type) {
+          case SignatureType.drawn:
+            row['stroke_data'] = p.signature.strokesToJson();
+            break;
+          case SignatureType.typed:
+            row['typed_value'] = p.signature.typedName;
+            break;
+          case SignatureType.typedValue:
+            row['typed_value'] = p.signature.typedValue;
+            break;
+        }
+        rows.add(row);
+      }
+    });
+
+    if (rows.isNotEmpty) {
+      await _client.from('signatures').insert(rows);
+    }
   }
 
   /// Updates a BOL to 'driver_signed' and promotes the parent shipment to

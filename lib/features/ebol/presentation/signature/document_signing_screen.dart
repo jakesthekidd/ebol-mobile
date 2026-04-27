@@ -57,6 +57,10 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
   final _uuid = const Uuid();
   static const _darkSurface = Color(0xFF3D3D3D);
 
+  /// Key on the document preview Stack so we can read its rendered size at
+  /// confirm-time and convert pixel placements to percentages for the DB.
+  final GlobalKey _documentAreaKey = GlobalKey();
+
   /// True while a sub-screen (Draw / TypeSignature / TypeValue) is on top.
   /// On Flutter Web, HtmlElementView iframes stay in the DOM when a new route
   /// is pushed and can cover Flutter canvas widgets (drawing area, previews).
@@ -206,6 +210,12 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
     );
   }
 
+  String _formatStampDate(DateTime d) {
+    final mm = d.month.toString().padLeft(2, '0');
+    final dd = d.day.toString().padLeft(2, '0');
+    return '$mm/$dd/${d.year}';
+  }
+
   bool _hasPlacedFormFields() {
     final st = ref.read(bolFormFieldProvider(widget.bolNumber));
     return st.pageFormValues.values.any((list) => list.isNotEmpty);
@@ -244,18 +254,67 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
       final bolId = widget.bolId;       // UUID — uniquely identifies this BOL row
       final bolNumber = widget.bolNumber; // human-readable label (for snackbar only)
       final role = _role;
+      final roleStr = role == SignerRole.driver ? 'driver' : 'consignee';
 
-      // Collect form-field values now, while the Riverpod scope is still live.
-      final formData = <String, String>{};
+      // Capture the rendered document area's size NOW so we can convert
+      // pixel-space placements to percentages for portable rendering.
+      final renderBox =
+          _documentAreaKey.currentContext?.findRenderObject() as RenderBox?;
+      final viewportSize = renderBox?.size ?? const Size(400, 600);
+
+      // Snapshot all signature placements (state.pageSignatures is mutable).
+      final pageSignatures = <int, List<PlacedSignature>>{};
+      state.pageSignatures.forEach((page, list) {
+        pageSignatures[page] = List<PlacedSignature>.from(list);
+      });
+
+      // Snapshot date stamps for persistence (saved via form_data jsonb).
+      final pageDateStamps = <int, List<PlacedDateStamp>>{};
+      state.pageDateStamps.forEach((page, list) {
+        pageDateStamps[page] = List<PlacedDateStamp>.from(list);
+      });
+
+      // Collect form-field values + positions now, while Riverpod is still live.
+      // Web portal uses the percentage coordinates to render overlays.
+      final formData = <String, dynamic>{};
       if (role == SignerRole.driver) {
         final formState = ref.read(bolFormFieldProvider(bolNumber));
-        for (final entries in formState.pageFormValues.values) {
+        formState.pageFormValues.forEach((page, entries) {
           for (final v in entries) {
-            if (v.fieldKey != null && v.fieldKey!.isNotEmpty) {
-              formData[v.fieldKey!] = v.displayText;
-            }
+            final key = (v.fieldKey != null && v.fieldKey!.isNotEmpty)
+                ? v.fieldKey!
+                : 'field_${v.id}';
+            final renderedW = v.size.width * v.scale;
+            final renderedH = v.size.height * v.scale;
+            formData[key] = {
+              'value': v.displayText,
+              'label': v.label,
+              'page': page,
+              'x_pct': (v.position.dx / viewportSize.width) * 100.0,
+              'y_pct': (v.position.dy / viewportSize.height) * 100.0,
+              'width_pct': (renderedW / viewportSize.width) * 100.0,
+              'height_pct': (renderedH / viewportSize.height) * 100.0,
+              'rotation': v.rotation,
+            };
           }
-        }
+        });
+        // Fold date stamps into the same blob so the portal renders them
+        // alongside form fields without needing a separate table.
+        pageDateStamps.forEach((page, stamps) {
+          for (final s in stamps) {
+            formData['__date_stamp_${s.id}'] = {
+              'value': _formatStampDate(s.date),
+              'label': 'Date',
+              'page': page,
+              'x_pct': (s.position.dx / viewportSize.width) * 100.0,
+              'y_pct': (s.position.dy / viewportSize.height) * 100.0,
+              'width_pct': 18.0,
+              'height_pct': 4.0,
+              'rotation': 0.0,
+              'is_date_stamp': true,
+            };
+          }
+        });
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -273,6 +332,34 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
       // ── 3. Fire-and-forget writes after pop (widget scope is gone) ──
       // Use bolId (UUID) so the UPDATE targets exactly one row — bol_number is
       // not unique across shipments.
+      // Derive a signer_name: use the first typed-signature name we find,
+      // else fall back to the role label so the NOT NULL constraint is met.
+      String? typedName;
+      for (final list in pageSignatures.values) {
+        for (final p in list) {
+          if (p.signature.type == SignatureType.typed &&
+              p.signature.typedName != null &&
+              p.signature.typedName!.isNotEmpty) {
+            typedName = p.signature.typedName;
+            break;
+          }
+        }
+        if (typedName != null) break;
+      }
+      final signerName = typedName ?? _roleLabel;
+
+      repo
+          .saveSignaturePlacements(
+        bolId: bolId,
+        signerRole: roleStr,
+        pageSignatures: pageSignatures,
+        viewportSize: viewportSize,
+        signerName: signerName,
+      )
+          .catchError((e) {
+        debugPrint('[eBOL] Failed to persist $roleStr placements for $bolNumber: $e');
+      });
+
       if (role == SignerRole.driver) {
         repo.markBolDriverSigned(bolId).catchError((e) {
           debugPrint('[eBOL] Failed to persist driver signature for $bolNumber: $e');
@@ -429,6 +516,7 @@ class _DocumentSigningScreenState extends ConsumerState<DocumentSigningScreen> {
             ),
           Expanded(
             child: Stack(
+              key: _documentAreaKey,
               children: [
                 // On Flutter Web, HtmlElementView iframes persist in the DOM
                 // even when a new route is on top and their z-index beats the

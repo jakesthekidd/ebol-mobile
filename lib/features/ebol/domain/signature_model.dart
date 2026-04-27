@@ -26,6 +26,16 @@ class SignatureData {
     if (type == SignatureType.typedValue && typedValue != null) return typedValue!;
     return 'Signature';
   }
+
+  /// Serializes the drawn strokes as nested arrays of {x,y} points so the
+  /// signatures.stroke_data jsonb column can rehydrate them on the web portal.
+  List<List<Map<String, double>>> strokesToJson() {
+    return strokes
+        .map((stroke) => stroke
+            .map((p) => <String, double>{'x': p.dx, 'y': p.dy})
+            .toList())
+        .toList();
+  }
 }
 
 class PlacedSignature {
